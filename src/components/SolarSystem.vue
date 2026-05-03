@@ -45,9 +45,10 @@
           min="0" 
           max="5" 
           step="0.1" 
-          v-model="rotationSpeed"
+          :value="rotationSpeed"
+          @input="onRotationSpeedChange"
         >
-        <span>{{ rotationSpeed.toFixed(1) }}x</span>
+        <span>{{ rotationSpeedDisplay }}x</span>
       </div>
       <div class="control-item">
         <label>公转速度：</label>
@@ -56,9 +57,10 @@
           min="0" 
           max="5" 
           step="0.1" 
-          v-model="orbitSpeed"
+          :value="orbitSpeed"
+          @input="onOrbitSpeedChange"
         >
-        <span>{{ orbitSpeed.toFixed(1) }}x</span>
+        <span>{{ orbitSpeedDisplay }}x</span>
       </div>
     </div>
   </div>
@@ -73,26 +75,45 @@ const containerRef = ref(null)
 const canvasRef = ref(null)
 const selectedPlanet = ref(null)
 const mousePosition = ref({ x: 0, y: 0 })
-const rotationSpeed = ref(1)
-const orbitSpeed = ref(1)
+const rotationSpeed = ref(1.0)
+const orbitSpeed = ref(1.0)
 
 let scene, camera, renderer, controls
-let sun, planets = []
+let sun, sunMesh, sunGlowMesh, planets = []
 let orbitLines = []
 let animationId
 let raycaster, mouse
+let clickableObjects = []
+
+const rotationSpeedDisplay = computed(() => {
+  return Number(rotationSpeed.value).toFixed(1)
+})
+
+const orbitSpeedDisplay = computed(() => {
+  return Number(orbitSpeed.value).toFixed(1)
+})
 
 const cardStyle = computed(() => ({
   left: `${Math.min(mousePosition.value.x, window.innerWidth - 350)}px`,
   top: `${Math.min(mousePosition.value.y, window.innerHeight - 400)}px`
 }))
 
+function onRotationSpeedChange(event) {
+  rotationSpeed.value = parseFloat(event.target.value)
+}
+
+function onOrbitSpeedChange(event) {
+  orbitSpeed.value = parseFloat(event.target.value)
+}
+
 const planetData = [
   {
     name: '水星',
     color: 0x8C7853,
+    emissive: 0x2C1C03,
+    shininess: 10,
     size: 0.4,
-    distance: 12,
+    distance: 15,
     orbitTime: 88,
     rotationTime: 59,
     info: {
@@ -106,9 +127,11 @@ const planetData = [
   },
   {
     name: '金星',
-    color: 0xFFC649,
-    size: 0.9,
-    distance: 18,
+    color: 0xFFD700,
+    emissive: 0x4A3A00,
+    shininess: 5,
+    size: 0.6,
+    distance: 20,
     orbitTime: 225,
     rotationTime: 243,
     info: {
@@ -123,8 +146,11 @@ const planetData = [
   {
     name: '地球',
     color: 0x1E90FF,
-    size: 1,
-    distance: 25,
+    emissive: 0x0A1A2A,
+    shininess: 80,
+    specular: 0x333333,
+    size: 0.65,
+    distance: 26,
     orbitTime: 365,
     rotationTime: 1,
     info: {
@@ -134,11 +160,14 @@ const planetData = [
       distanceFromSun: '1.5 亿 km',
       moons: '1',
       temperature: '-88°C ~ 58°C'
-    }
+    },
+    hasAtmosphere: true
   },
   {
     name: '火星',
     color: 0xCD5C5C,
+    emissive: 0x3A1A1A,
+    shininess: 20,
     size: 0.5,
     distance: 32,
     orbitTime: 687,
@@ -155,7 +184,9 @@ const planetData = [
   {
     name: '木星',
     color: 0xDAA520,
-    size: 2.5,
+    emissive: 0x3A2A0A,
+    shininess: 5,
+    size: 1.8,
     distance: 45,
     orbitTime: 4333,
     rotationTime: 0.41,
@@ -166,12 +197,15 @@ const planetData = [
       distanceFromSun: '7.78 亿 km',
       moons: '95+',
       temperature: '-145°C'
-    }
+    },
+    hasBands: true
   },
   {
     name: '土星',
     color: 0xF4A460,
-    size: 2.2,
+    emissive: 0x3A2A1A,
+    shininess: 10,
+    size: 1.5,
     distance: 58,
     orbitTime: 10759,
     rotationTime: 0.45,
@@ -188,8 +222,10 @@ const planetData = [
   {
     name: '天王星',
     color: 0x40E0D0,
-    size: 1.6,
-    distance: 70,
+    emissive: 0x0A2A2A,
+    shininess: 40,
+    size: 1.1,
+    distance: 72,
     orbitTime: 30687,
     rotationTime: 0.72,
     info: {
@@ -204,8 +240,10 @@ const planetData = [
   {
     name: '海王星',
     color: 0x4169E1,
-    size: 1.5,
-    distance: 82,
+    emissive: 0x0A1A3A,
+    shininess: 50,
+    size: 1.05,
+    distance: 85,
     orbitTime: 60190,
     rotationTime: 0.67,
     info: {
@@ -224,26 +262,32 @@ function createStarfield() {
   const starCount = 10000
   const positions = new Float32Array(starCount * 3)
   const colors = new Float32Array(starCount * 3)
+  const sizes = new Float32Array(starCount)
   
-  for (let i = 0; i < starCount * 3; i += 3) {
-    positions[i] = (Math.random() - 0.5) * 2000
-    positions[i + 1] = (Math.random() - 0.5) * 2000
-    positions[i + 2] = (Math.random() - 0.5) * 2000
+  for (let i = 0; i < starCount; i++) {
+    const i3 = i * 3
+    positions[i3] = (Math.random() - 0.5) * 2000
+    positions[i3 + 1] = (Math.random() - 0.5) * 2000
+    positions[i3 + 2] = (Math.random() - 0.5) * 2000
     
     const brightness = 0.5 + Math.random() * 0.5
-    colors[i] = brightness
-    colors[i + 1] = brightness
-    colors[i + 2] = brightness
+    colors[i3] = brightness
+    colors[i3 + 1] = brightness
+    colors[i3 + 2] = brightness
+    
+    sizes[i] = 0.5 + Math.random() * 2
   }
   
   starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   starGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  starGeometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1))
   
   const starMaterial = new THREE.PointsMaterial({
     size: 1.5,
     vertexColors: true,
     transparent: true,
-    opacity: 0.8
+    opacity: 0.9,
+    sizeAttenuation: true
   })
   
   const starfield = new THREE.Points(starGeometry, starMaterial)
@@ -251,13 +295,14 @@ function createStarfield() {
 }
 
 function createSun() {
-  const sunGeometry = new THREE.SphereGeometry(5, 64, 64)
-  const sunMaterial = new THREE.MeshBasicMaterial({
-    color: 0xFFD700
-  })
+  const sunGroup = new THREE.Group()
   
-  sun = new THREE.Mesh(sunGeometry, sunMaterial)
-  sun.userData = {
+  const sunCoreGeometry = new THREE.SphereGeometry(4, 64, 64)
+  const sunCoreMaterial = new THREE.MeshBasicMaterial({
+    color: 0xFFFF00
+  })
+  sunMesh = new THREE.Mesh(sunCoreGeometry, sunCoreMaterial)
+  sunMesh.userData = {
     name: '太阳',
     info: {
       diameter: '139.2 万 km',
@@ -268,16 +313,55 @@ function createSun() {
       temperature: '表面 5500°C, 核心 1500万°C'
     }
   }
-  scene.add(sun)
+  clickableObjects.push(sunMesh)
+  sunGroup.add(sunMesh)
   
-  const glowGeometry = new THREE.SphereGeometry(6, 64, 64)
-  const glowMaterial = new THREE.MeshBasicMaterial({
+  const sunGlowGeometry = new THREE.SphereGeometry(5, 64, 64)
+  const sunGlowMaterial = new THREE.MeshBasicMaterial({
     color: 0xFFA500,
     transparent: true,
-    opacity: 0.3
+    opacity: 0.4
   })
-  const sunGlow = new THREE.Mesh(glowGeometry, glowMaterial)
-  scene.add(sunGlow)
+  sunGlowMesh = new THREE.Mesh(sunGlowGeometry, sunGlowMaterial)
+  sunGroup.add(sunGlowMesh)
+  
+  const sunOuterGlowGeometry = new THREE.SphereGeometry(6, 64, 64)
+  const sunOuterGlowMaterial = new THREE.MeshBasicMaterial({
+    color: 0xFF8C00,
+    transparent: true,
+    opacity: 0.2
+  })
+  const sunOuterGlow = new THREE.Mesh(sunOuterGlowGeometry, sunOuterGlowMaterial)
+  sunGroup.add(sunOuterGlow)
+  
+  sun = sunGroup
+  scene.add(sunGroup)
+}
+
+function createJupiterBands(planetGroup, data) {
+  const bandColors = [0x8B4513, 0xD2691E, 0xDAA520, 0xF4A460]
+  
+  for (let i = 0; i < 5; i++) {
+    const bandHeight = 0.15
+    const yPosition = (-0.5 + i * 0.25) * data.size * 2
+    
+    const bandGeometry = new THREE.CylinderGeometry(
+      data.size * 0.999,
+      data.size * 0.999,
+      bandHeight,
+      64
+    )
+    const bandMaterial = new THREE.MeshPhongMaterial({
+      color: bandColors[i % bandColors.length],
+      shininess: 5,
+      emissive: 0x1A0A00,
+      transparent: true,
+      opacity: 0.8
+    })
+    const band = new THREE.Mesh(bandGeometry, bandMaterial)
+    band.position.y = yPosition
+    planetGroup.add(band)
+  }
 }
 
 function createPlanets() {
@@ -285,22 +369,45 @@ function createPlanets() {
     const planetGroup = new THREE.Group()
     
     const planetGeometry = new THREE.SphereGeometry(data.size, 32, 32)
-    const planetMaterial = new THREE.MeshPhongMaterial({
+    
+    const materialOptions = {
       color: data.color,
-      shininess: 30
-    })
+      shininess: data.shininess || 30,
+      emissive: data.emissive || 0x000000
+    }
+    
+    if (data.specular) {
+      materialOptions.specular = data.specular
+    }
+    
+    const planetMaterial = new THREE.MeshPhongMaterial(materialOptions)
     
     const planet = new THREE.Mesh(planetGeometry, planetMaterial)
     planet.userData = {
       name: data.name,
       info: data.info
     }
-    planet.position.x = data.distance
+    clickableObjects.push(planet)
     
     planetGroup.add(planet)
     
+    if (data.hasAtmosphere) {
+      const atmosphereGeometry = new THREE.SphereGeometry(data.size * 1.1, 32, 32)
+      const atmosphereMaterial = new THREE.MeshPhongMaterial({
+        color: 0x87CEEB,
+        transparent: true,
+        opacity: 0.15,
+        side: THREE.BackSide
+      })
+      const atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial)
+      planetGroup.add(atmosphere)
+    }
+    
     if (data.hasRing) {
-      const ringGeometry = new THREE.RingGeometry(data.size * 1.4, data.size * 2.2, 64)
+      const innerRadius = data.size * 1.3
+      const outerRadius = data.size * 2.5
+      
+      const ringGeometry = new THREE.RingGeometry(innerRadius, outerRadius, 128)
       const ringMaterial = new THREE.MeshPhongMaterial({
         color: 0xD2B48C,
         side: THREE.DoubleSide,
@@ -308,15 +415,35 @@ function createPlanets() {
         opacity: 0.7
       })
       const ring = new THREE.Mesh(ringGeometry, ringMaterial)
-      ring.rotation.x = Math.PI / 2.5
+      ring.rotation.x = Math.PI / 2.2
       planetGroup.add(ring)
+      
+      const innerRingGeometry = new THREE.RingGeometry(data.size * 1.15, data.size * 1.25, 128)
+      const innerRingMaterial = new THREE.MeshPhongMaterial({
+        color: 0xC4A35A,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.5
+      })
+      const innerRing = new THREE.Mesh(innerRingGeometry, innerRingMaterial)
+      innerRing.rotation.x = Math.PI / 2.2
+      planetGroup.add(innerRing)
     }
+    
+    if (data.hasBands) {
+      createJupiterBands(planetGroup, data)
+    }
+    
+    const initialAngle = Math.random() * Math.PI * 2
+    planetGroup.position.x = Math.cos(initialAngle) * data.distance
+    planetGroup.position.z = Math.sin(initialAngle) * data.distance
     
     planetGroup.userData = {
       orbitTime: data.orbitTime,
       rotationTime: data.rotationTime,
       planetMesh: planet,
-      currentAngle: Math.random() * Math.PI * 2
+      currentAngle: initialAngle,
+      distance: data.distance
     }
     
     planets.push(planetGroup)
@@ -326,12 +453,16 @@ function createPlanets() {
 
 function createOrbitLines() {
   planetData.forEach((data) => {
-    const orbitGeometry = new THREE.RingGeometry(data.distance - 0.05, data.distance + 0.05, 128)
+    const orbitGeometry = new THREE.RingGeometry(
+      data.distance - 0.08, 
+      data.distance + 0.08, 
+      128
+    )
     const orbitMaterial = new THREE.MeshBasicMaterial({
-      color: 0x444444,
+      color: 0x555555,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.3
+      opacity: 0.4
     })
     const orbitLine = new THREE.Mesh(orbitGeometry, orbitMaterial)
     orbitLine.rotation.x = Math.PI / 2
@@ -341,16 +472,25 @@ function createOrbitLines() {
 }
 
 function createLighting() {
-  const ambientLight = new THREE.AmbientLight(0x333333)
+  const ambientLight = new THREE.AmbientLight(0x222222)
   scene.add(ambientLight)
   
-  const pointLight = new THREE.PointLight(0xFFFFFF, 2, 500)
+  const pointLight = new THREE.PointLight(0xFFFFFF, 2.5, 300)
   pointLight.position.set(0, 0, 0)
   scene.add(pointLight)
+  
+  const pointLight2 = new THREE.PointLight(0xFFD700, 1.5, 200)
+  pointLight2.position.set(0, 0, 0)
+  scene.add(pointLight2)
 }
 
 function init() {
+  clickableObjects = []
+  planets = []
+  orbitLines = []
+  
   scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x000005)
   
   camera = new THREE.PerspectiveCamera(
     60,
@@ -358,7 +498,7 @@ function init() {
     0.1,
     2000
   )
-  camera.position.set(0, 50, 150)
+  camera.position.set(0, 40, 120)
   camera.lookAt(0, 0, 0)
   
   renderer = new THREE.WebGLRenderer({
@@ -367,13 +507,14 @@ function init() {
     alpha: true
   })
   renderer.setSize(window.innerWidth, window.innerHeight)
-  renderer.setPixelRatio(window.devicePixelRatio)
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   
   controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
   controls.dampingFactor = 0.05
-  controls.minDistance = 30
-  controls.maxDistance = 300
+  controls.minDistance = 20
+  controls.maxDistance = 250
+  controls.target.set(0, 0, 0)
   
   raycaster = new THREE.Raycaster()
   mouse = new THREE.Vector2()
@@ -410,20 +551,11 @@ function onMouseClick(event) {
   
   raycaster.setFromCamera(mouse, camera)
   
-  const allObjects = [sun]
-  planets.forEach(planetGroup => {
-    planetGroup.traverse(child => {
-      if (child.isMesh) {
-        allObjects.push(child)
-      }
-    })
-  })
-  
-  const intersects = raycaster.intersectObjects(allObjects)
+  const intersects = raycaster.intersectObjects(clickableObjects, false)
   
   if (intersects.length > 0) {
     const clickedObject = intersects[0].object
-    if (clickedObject.userData.name) {
+    if (clickedObject.userData && clickedObject.userData.name) {
       selectedPlanet.value = {
         name: clickedObject.userData.name,
         info: clickedObject.userData.info
@@ -445,25 +577,31 @@ function closeCard() {
 function animate() {
   animationId = requestAnimationFrame(animate)
   
-  const time = Date.now() * 0.001
+  const currentRotationSpeed = Number(rotationSpeed.value) || 1
+  const currentOrbitSpeed = Number(orbitSpeed.value) || 1
   
-  sun.rotation.y += 0.002 * rotationSpeed.value
+  if (sunMesh) {
+    sunMesh.rotation.y += 0.0015 * currentRotationSpeed
+  }
+  if (sunGlowMesh) {
+    sunGlowMesh.rotation.y += 0.001 * currentRotationSpeed
+  }
   
   planets.forEach((planetGroup, index) => {
+    const userData = planetGroup.userData
     const data = planetData[index]
-    const { orbitTime, rotationTime, planetMesh, currentAngle } = planetGroup.userData
     
-    const orbitSpeedFactor = orbitSpeed.value * 0.001
-    const rotationSpeedFactor = rotationSpeed.value * 0.01
+    const orbitSpeedFactor = currentOrbitSpeed * 0.002
+    const rotationSpeedFactor = currentRotationSpeed * 0.015
     
-    planetGroup.userData.currentAngle += orbitSpeedFactor / (orbitTime / 365)
-    const angle = planetGroup.userData.currentAngle
+    userData.currentAngle += orbitSpeedFactor / (data.orbitTime / 365)
+    const angle = userData.currentAngle
     
     planetGroup.position.x = Math.cos(angle) * data.distance
     planetGroup.position.z = Math.sin(angle) * data.distance
     
-    if (planetMesh) {
-      planetMesh.rotation.y += rotationSpeedFactor / rotationTime
+    if (userData.planetMesh) {
+      userData.planetMesh.rotation.y += rotationSpeedFactor / data.rotationTime
     }
   })
   
@@ -504,18 +642,25 @@ onUnmounted(() => {
 
 canvas {
   display: block;
+  cursor: grab;
+}
+
+canvas:active {
+  cursor: grabbing;
 }
 
 .planet-info-card {
   position: fixed;
-  background: rgba(20, 20, 40, 0.95);
-  border: 1px solid rgba(100, 150, 255, 0.3);
+  background: rgba(15, 15, 35, 0.98);
+  border: 1px solid rgba(100, 150, 255, 0.4);
   border-radius: 12px;
   padding: 20px;
   min-width: 300px;
+  max-width: 350px;
   z-index: 1000;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
 }
 
 .card-header {
@@ -524,13 +669,14 @@ canvas {
   align-items: center;
   margin-bottom: 15px;
   padding-bottom: 10px;
-  border-bottom: 1px solid rgba(100, 150, 255, 0.2);
+  border-bottom: 1px solid rgba(100, 150, 255, 0.25);
 }
 
 .card-header h3 {
   color: #88ccff;
   font-size: 1.5rem;
   margin: 0;
+  text-shadow: 0 0 10px rgba(136, 204, 255, 0.5);
 }
 
 .close-btn {
@@ -550,6 +696,7 @@ canvas {
 
 .close-btn:hover {
   background: rgba(100, 150, 255, 0.4);
+  transform: scale(1.1);
 }
 
 .card-body {
@@ -562,15 +709,16 @@ canvas {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  padding: 4px 0;
 }
 
 .label {
-  color: #aaaaaa;
+  color: #9999aa;
   font-size: 0.9rem;
 }
 
 .value {
-  color: #ffffff;
+  color: #e0e0ff;
   font-size: 0.95rem;
   font-weight: 500;
 }
@@ -579,21 +727,22 @@ canvas {
   position: fixed;
   bottom: 20px;
   left: 20px;
-  background: rgba(20, 20, 40, 0.9);
-  border: 1px solid rgba(100, 150, 255, 0.3);
+  background: rgba(15, 15, 35, 0.92);
+  border: 1px solid rgba(100, 150, 255, 0.35);
   border-radius: 12px;
   padding: 15px 20px;
   z-index: 100;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  backdrop-filter: blur(10px);
 }
 
 .control-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #aaaaaa;
+  color: #9999aa;
   font-size: 0.9rem;
 }
 
@@ -605,24 +754,31 @@ canvas {
   width: 120px;
   height: 4px;
   -webkit-appearance: none;
-  background: rgba(100, 150, 255, 0.3);
+  background: rgba(100, 150, 255, 0.25);
   border-radius: 2px;
   outline: none;
+  cursor: pointer;
 }
 
 .control-item input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
-  background: #88ccff;
+  background: linear-gradient(135deg, #88ccff, #6699ff);
   border-radius: 50%;
   cursor: pointer;
+  box-shadow: 0 0 10px rgba(102, 153, 255, 0.5);
+}
+
+.control-item input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
 }
 
 .control-item span {
   min-width: 50px;
   text-align: right;
   color: #88ccff;
-  font-weight: 500;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 </style>
